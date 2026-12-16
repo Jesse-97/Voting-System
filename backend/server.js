@@ -3,20 +3,34 @@ const cors = require("cors");
 const bcrypt = require("bcrypt");
 const crypto = require("crypto");
 require("dotenv").config();
-const prisma = require('./prisma.js');
+const prisma = require("./prisma.js");
 const { sendPasswordResetEmail } = require("./mailer.js");
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,24}$/;
 const MIN_PASSWORD_LENGTH = 8;
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
 const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_OPTIONS = 10;
+const MAX_POLL_DAYS = 90;
+const CATEGORIES = ["General", "Technology", "Sports", "Entertainment", "Education"];
+const VISIBILITIES = ["public", "private"];
 const APP_URL = (process.env.APP_URL || "https://vision.greeman.in").replace(/\/$/, "");
 
 const normalizeEmail = (email) => (typeof email === "string" ? email.trim().toLowerCase() : "");
 const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
+const publicUser = (user) => ({
+  id: user.id,
+  username: user.username,
+  email: user.email,
+  isAdmin: user.isAdmin,
+  createdAt: user.createdAt,
+});
+
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "50kb" }));
 
 // On Vercel the backend is mounted at /_/backend and receives the full path.
 const ROUTE_PREFIX = "/_/backend";
@@ -26,6 +40,111 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// ---------- sessions ----------
+
+async function createSession(userId) {
+  const token = crypto.randomBytes(32).toString("hex");
+  await prisma.session.create({
+    data: {
+      tokenHash: hashToken(token),
+      userId,
+      expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+    },
+  });
+  return token;
+}
+
+// Attaches req.user when a valid "Authorization: Bearer <token>" header is sent.
+app.use(async (req, res, next) => {
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!token) return next();
+  try {
+    const session = await prisma.session.findUnique({
+      where: { tokenHash: hashToken(token) },
+      include: { user: true },
+    });
+    if (session && session.expiresAt > new Date()) {
+      req.user = session.user;
+      req.sessionId = session.id;
+    }
+  } catch (error) {
+    console.error("Session lookup error:", error);
+  }
+  next();
+});
+
+const requireAuth = (req, res, next) => {
+  if (!req.user) return res.status(401).json({ message: "Please log in again" });
+  next();
+};
+
+const wrap = (label, handler) => async (req, res) => {
+  try {
+    await handler(req, res);
+  } catch (error) {
+    console.error(`${label} error:`, error);
+    res.status(500).json({ message: "Something went wrong. Please try again." });
+  }
+};
+
+// ---------- helpers ----------
+
+function normalizeTags(tags) {
+  const list = Array.isArray(tags) ? tags : typeof tags === "string" ? tags.split(",") : [];
+  return [...new Set(list.map((tag) => String(tag).trim().toLowerCase().replace(/^#/, "")).filter(Boolean))].slice(0, 8);
+}
+
+async function serializePolls(polls, user) {
+  const list = Array.isArray(polls) ? polls : [polls];
+  const optionIds = list.flatMap((poll) => poll.options.map((option) => option.id));
+  const pollIds = list.map((poll) => poll.id);
+
+  const [counts, myVotes] = await Promise.all([
+    optionIds.length
+      ? prisma.vote.groupBy({ by: ["optionId"], where: { optionId: { in: optionIds } }, _count: { optionId: true } })
+      : [],
+    user && pollIds.length
+      ? prisma.vote.findMany({ where: { userId: user.id, pollId: { in: pollIds } }, select: { pollId: true, optionId: true } })
+      : [],
+  ]);
+
+  const countMap = new Map(counts.map((entry) => [entry.optionId, entry._count.optionId]));
+  const voterCounts = pollIds.length
+    ? await prisma.vote.groupBy({ by: ["pollId", "userId"], where: { pollId: { in: pollIds } } })
+    : [];
+  const votersPerPoll = voterCounts.reduce((map, row) => map.set(row.pollId, (map.get(row.pollId) || 0) + 1), new Map());
+
+  const serialized = list.map((poll) => {
+    const options = [...poll.options]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((option) => ({ id: option.id, text: option.text, voteCount: countMap.get(option.id) || 0 }));
+    return {
+      id: poll.id,
+      question: poll.question,
+      description: poll.description,
+      category: poll.category,
+      visibility: poll.visibility,
+      allowMultiple: poll.allowMultiple,
+      tags: poll.tags,
+      createdAt: poll.createdAt,
+      expiresAt: poll.expiresAt,
+      createdBy: poll.createdBy,
+      createdById: poll.createdById,
+      options,
+      totalVotes: options.reduce((sum, option) => sum + option.voteCount, 0),
+      voterCount: votersPerPoll.get(poll.id) || 0,
+      myOptionIds: myVotes.filter((vote) => vote.pollId === poll.id).map((vote) => vote.optionId),
+    };
+  });
+
+  return Array.isArray(polls) ? serialized : serialized[0];
+}
+
+const canManage = (poll, user) => Boolean(user && (user.isAdmin || poll.createdById === user.id));
+
+// ---------- health ----------
 
 app.get("/health", async (req, res) => {
   try {
@@ -37,413 +156,77 @@ app.get("/health", async (req, res) => {
   }
 });
 
-async function attachVoteCounts(polls) {
-  const pollList = Array.isArray(polls) ? polls : [polls];
-  const optionIds = pollList.flatMap((poll) => poll.options.map((option) => option.id));
+// ---------- auth ----------
 
-  const voteCounts = optionIds.length
-    ? await prisma.vote.groupBy({
-        by: ["optionId"],
-        where: { optionId: { in: optionIds } },
-        _count: { optionId: true },
-      })
-    : [];
+app.post("/register", wrap("Registration", async (req, res) => {
+  const username = typeof req.body.username === "string" ? req.body.username.trim() : "";
+  const password = typeof req.body.password === "string" ? req.body.password : "";
+  const email = normalizeEmail(req.body.email);
 
-  const voteCountMap = new Map(
-    voteCounts.map((entry) => [entry.optionId, entry._count.optionId])
-  );
-
-  const enrichedPolls = pollList.map((poll) => ({
-    ...poll,
-    options: poll.options.map((option) => ({
-      ...option,
-      voteCount: voteCountMap.get(option.id) || 0,
-    })),
-  }));
-
-  return Array.isArray(polls) ? enrichedPolls : enrichedPolls[0];
-}
-
-function normalizeTags(tags) {
-  if (Array.isArray(tags)) {
-    return [...new Set(tags.map((tag) => String(tag).trim()).filter(Boolean))];
+  if (!username || !password || !email) {
+    return res.status(400).json({ message: "Username, email and password are required" });
+  }
+  if (!USERNAME_RE.test(username)) {
+    return res.status(400).json({ message: "Username must be 3–24 characters: letters, numbers, . _ or -" });
+  }
+  if (!EMAIL_RE.test(email)) {
+    return res.status(400).json({ message: "Enter a valid email address" });
+  }
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
+  }
+  if (await prisma.user.findUnique({ where: { username } })) {
+    return res.status(409).json({ message: "Username already taken" });
+  }
+  if (await prisma.user.findUnique({ where: { email } })) {
+    return res.status(409).json({ message: "An account with this email already exists" });
   }
 
-  if (typeof tags === "string") {
-    return [...new Set(tags.split(",").map((tag) => tag.trim()).filter(Boolean))];
+  const user = await prisma.user.create({
+    data: { username, email, password: await bcrypt.hash(password, 10) },
+  });
+  const token = await createSession(user.id);
+  return res.status(201).json({ message: "Account created", token, user: publicUser(user) });
+}));
+
+app.post("/login", wrap("Login", async (req, res) => {
+  const identifier = typeof req.body.username === "string" ? req.body.username.trim() : "";
+  const password = typeof req.body.password === "string" ? req.body.password : "";
+  if (!identifier || !password) {
+    return res.status(400).json({ message: "Username and password are required" });
   }
 
-  return [];
-}
+  const user = identifier.includes("@")
+    ? await prisma.user.findUnique({ where: { email: normalizeEmail(identifier) } })
+    : await prisma.user.findUnique({ where: { username: identifier } });
 
-async function canMutatePoll(poll, userId) {
-  if (!userId) {
-    return { allowed: false, status: 400, message: "userId is required" };
+  if (!user || !(await bcrypt.compare(password, user.password))) {
+    return res.status(401).json({ message: "Wrong username or password" });
   }
 
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const token = await createSession(user.id);
+  return res.status(200).json({ message: "Login successful", token, user: publicUser(user) });
+}));
 
-  if (!user) {
-    return { allowed: false, status: 404, message: "User not found" };
+app.get("/me", requireAuth, (req, res) => res.status(200).json({ user: publicUser(req.user) }));
+
+app.post("/logout", wrap("Logout", async (req, res) => {
+  if (req.sessionId) await prisma.session.deleteMany({ where: { id: req.sessionId } });
+  return res.status(200).json({ message: "Logged out" });
+}));
+
+app.put("/me/email", requireAuth, wrap("Update email", async (req, res) => {
+  const email = normalizeEmail(req.body.email);
+  if (!EMAIL_RE.test(email)) {
+    return res.status(400).json({ message: "Enter a valid email address" });
   }
-
-  if (user.isAdmin || poll.createdById === userId) {
-    return { allowed: true };
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing && existing.id !== req.user.id) {
+    return res.status(409).json({ message: "An account with this email already exists" });
   }
-
-  return { allowed: false, status: 403, message: "Forbidden" };
-}
-
-app.delete("/polls/:pollId", async (req, res) => {
-  try {
-    const { pollId } = req.params;
-    const { userId } = req.body;
-
-    const poll = await prisma.poll.findUnique({
-      where: { id: pollId },
-      include: { options: { select: { id: true } } },
-    });
-
-    if (!poll) {
-      return res.status(404).json({ message: "Poll not found" });
-    }
-
-    const authorization = await canMutatePoll(poll, userId);
-
-    if (!authorization.allowed) {
-      return res.status(authorization.status).json({ message: authorization.message });
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await tx.vote.deleteMany({
-        where: { pollId },
-      });
-
-      await tx.option.deleteMany({
-        where: { pollId },
-      });
-
-      await tx.poll.delete({
-        where: { id: pollId },
-      });
-    });
-
-    return res.status(200).json({ message: "Poll deleted successfully" });
-  } catch (error) {
-    console.error("Delete poll error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-});
-
-app.put("/polls/:pollId", async (req, res) => {
-  try {
-    const { pollId } = req.params;
-    const {
-      userId,
-      question,
-      description,
-      category,
-      visibility,
-      allowMultiple,
-      tags,
-    } = req.body;
-
-    const poll = await prisma.poll.findUnique({
-      where: { id: pollId },
-      include: { options: true },
-    });
-
-    if (!poll) {
-      return res.status(404).json({ message: "Poll not found" });
-    }
-
-    const authorization = await canMutatePoll(poll, userId);
-
-    if (!authorization.allowed) {
-      return res.status(authorization.status).json({ message: authorization.message });
-    }
-
-    const updatedPoll = await prisma.poll.update({
-      where: { id: pollId },
-      data: {
-        ...(typeof question === "string" ? { question: question.trim() } : {}),
-        ...(typeof description === "string"
-          ? { description: description.trim() || null }
-          : {}),
-        ...(typeof category === "string" ? { category } : {}),
-        ...(typeof visibility === "string" ? { visibility } : {}),
-        ...(typeof allowMultiple === "boolean"
-          ? { allowMultiple }
-          : {}),
-        ...(tags !== undefined ? { tags: normalizeTags(tags) } : {}),
-      },
-      include: { options: true },
-    });
-
-    return res.status(200).json(await attachVoteCounts(updatedPoll));
-  } catch (error) {
-    console.error("Update poll error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-});
-
-app.post("/login", async (req, res) => {
-  try {
-    const { username, password } = req.body;
-    if (!username || !password) {
-      return res.status(400).json({ message: "Username and password are required" });
-    }
-    const user = await prisma.user.findUnique({ where: { username } });
-    if (!user) {
-      return res.status(404).json({ message: "User not found" });
-    }
-    const isPasswordValid = await bcrypt.compare(password, user.password);
-    if (!isPasswordValid) {
-      return res.status(401).json({ message: "Invalid password" });
-    }
-    return res.status(200).json({
-      message: "Login successful",
-      user: { id: user.id, username: user.username, isAdmin: user.isAdmin },
-    });
-  } catch (error) {
-    console.error("Login error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-});
-
-app.post("/polls", async (req, res) => {
-  try {
-    const {
-      question,
-      description,
-      category = "General",
-      visibility = "public",
-      allowMultiple = false,
-      tags = [],
-      expiresAt,
-      createdBy,
-      createdById,
-      options = [],
-    } = req.body;
-
-    const trimmedQuestion = typeof question === "string" ? question.trim() : "";
-    const trimmedDescription = typeof description === "string" ? description.trim() : "";
-    const preparedOptions = Array.isArray(options)
-      ? options
-          .map((option) => ({ text: typeof option?.text === "string" ? option.text.trim() : "" }))
-          .filter((option) => option.text)
-      : [];
-    const normalizedTags = normalizeTags(tags);
-    const parsedExpiresAt = new Date(expiresAt);
-
-    if (!trimmedQuestion) {
-      return res.status(400).json({ message: "Question is required" });
-    }
-
-    if (!createdBy || !createdById) {
-      return res.status(400).json({ message: "createdBy and createdById are required" });
-    }
-
-    if (Number.isNaN(parsedExpiresAt.getTime())) {
-      return res.status(400).json({ message: "Valid expiresAt is required" });
-    }
-
-    if (preparedOptions.length === 0) {
-      return res.status(400).json({ message: "At least one poll option is required" });
-    }
-
-    const poll = await prisma.$transaction(async (tx) => {
-      const createdPoll = await tx.poll.create({
-        data: {
-          question: trimmedQuestion,
-          description: trimmedDescription || null,
-          category,
-          visibility,
-          allowMultiple: Boolean(allowMultiple),
-          tags: normalizedTags,
-          expiresAt: parsedExpiresAt,
-          createdBy,
-          createdById,
-        },
-      });
-
-      await tx.option.createMany({
-        data: preparedOptions.map((option) => ({
-          text: option.text,
-          pollId: createdPoll.id,
-        })),
-      });
-
-      return tx.poll.findUnique({
-        where: { id: createdPoll.id },
-        include: { options: true },
-      });
-    });
-
-    return res.status(201).json(await attachVoteCounts(poll));
-  } catch (error) {
-    console.error("Create poll error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-});
-
-app.get("/polls", async (req, res) => {
-  try {
-    const polls = await prisma.poll.findMany({
-      where: { visibility: "public" },
-      include: { options: true },
-      orderBy: { createdAt: "desc" },
-    });
-
-    return res.status(200).json(await attachVoteCounts(polls));
-  } catch (error) {
-    console.error("Fetch polls error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-});
-
-app.get("/polls/:pollId", async (req, res) => {
-  try {
-    const { pollId } = req.params;
-
-    const poll = await prisma.poll.findUnique({
-      where: { id: pollId },
-      include: { options: true },
-    });
-
-    if (!poll) {
-      return res.status(404).json({ message: "Poll not found" });
-    }
-
-    return res.status(200).json(await attachVoteCounts(poll));
-  } catch (error) {
-    console.error("Fetch poll error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-});
-
-app.post("/polls/:pollId/vote", async (req, res) => {
-  try {
-    const { pollId } = req.params;
-    const { userId, optionIds } = req.body;
-
-    if (!userId || !Array.isArray(optionIds) || optionIds.length === 0) {
-      return res.status(400).json({ message: "userId and optionIds are required" });
-    }
-
-    const selectedOptionIds = [...new Set(optionIds.filter(Boolean))];
-
-    const poll = await prisma.poll.findUnique({
-      where: { id: pollId },
-      include: { options: { select: { id: true } } },
-    });
-
-    if (!poll) {
-      return res.status(404).json({ message: "Poll not found" });
-    }
-
-    if (!poll.allowMultiple && selectedOptionIds.length > 1) {
-      return res.status(400).json({ message: "Multiple selections are not allowed" });
-    }
-
-    const pollOptionIds = new Set(poll.options.map((option) => option.id));
-    const invalidOptionIds = selectedOptionIds.filter((optionId) => !pollOptionIds.has(optionId));
-
-    if (invalidOptionIds.length > 0) {
-      return res.status(400).json({ message: "One or more options do not belong to this poll" });
-    }
-
-    const existingVotes = await prisma.vote.findMany({
-      where: { userId, pollId },
-      select: { optionId: true },
-    });
-
-    const existingOptionIds = new Set(existingVotes.map((vote) => vote.optionId));
-    const selectedOptionIdSet = new Set(selectedOptionIds);
-    const optionIdsToIncrement = selectedOptionIds.filter((optionId) => !existingOptionIds.has(optionId));
-    const optionIdsToDecrement = existingVotes
-      .map((vote) => vote.optionId)
-      .filter((optionId) => !selectedOptionIdSet.has(optionId));
-
-    const updatedPoll = await prisma.$transaction(async (tx) => {
-      await tx.vote.deleteMany({
-        where: { userId, pollId },
-      });
-
-      for (const optionId of optionIdsToDecrement) {
-        await tx.option.update({
-          where: { id: optionId },
-          data: { votes: { decrement: 1 } },
-        });
-      }
-
-      for (const optionId of optionIdsToIncrement) {
-        await tx.option.update({
-          where: { id: optionId },
-          data: { votes: { increment: 1 } },
-        });
-      }
-
-      for (const optionId of selectedOptionIds) {
-        await tx.vote.upsert({
-          where: {
-            userId_pollId_optionId: {
-              userId,
-              pollId,
-              optionId,
-            },
-          },
-          update: {},
-          create: {
-            userId,
-            pollId,
-            optionId,
-          },
-        });
-      }
-
-      return tx.poll.findUnique({
-        where: { id: pollId },
-        include: { options: true },
-      });
-    });
-
-    return res.status(200).json(await attachVoteCounts(updatedPoll));
-  } catch (error) {
-    console.error("Vote error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-});
-
-app.post("/register", async (req, res) => {
-  try {
-    const { username, password } = req.body;
-    const email = normalizeEmail(req.body.email);
-    if (!username || !password || !email) {
-      return res.status(400).json({ message: "Username, email and password are required" });
-    }
-    if (!EMAIL_RE.test(email)) {
-      return res.status(400).json({ message: "Enter a valid email address" });
-    }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
-    }
-    if (await prisma.user.findUnique({ where: { username } })) {
-      return res.status(409).json({ message: "Username already taken" });
-    }
-    if (await prisma.user.findUnique({ where: { email } })) {
-      return res.status(409).json({ message: "An account with this email already exists" });
-    }
-    const hashedPassword = await bcrypt.hash(password, 10);
-    await prisma.user.create({
-      data: { username, email, password: hashedPassword },
-    });
-    return res.status(201).json({ message: "User registered successfully" });
-  } catch (error) {
-    console.error("Registration error:", error);
-    return res.status(500).json({ message: "Internal server error" });
-  }
-});
+  const user = await prisma.user.update({ where: { id: req.user.id }, data: { email } });
+  return res.status(200).json({ message: "Email updated", user: publicUser(user) });
+}));
 
 app.post("/forgot-password", async (req, res) => {
   const genericReply = { message: "If an account exists for that email, a reset link is on its way." };
@@ -463,11 +246,7 @@ app.post("/forgot-password", async (req, res) => {
 
     const token = crypto.randomBytes(32).toString("hex");
     await prisma.passwordResetToken.create({
-      data: {
-        tokenHash: hashToken(token),
-        userId: user.id,
-        expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS),
-      },
+      data: { tokenHash: hashToken(token), userId: user.id, expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS) },
     });
 
     await sendPasswordResetEmail(email, `${APP_URL}/reset-password?token=${token}`);
@@ -478,36 +257,187 @@ app.post("/forgot-password", async (req, res) => {
   }
 });
 
-app.post("/reset-password", async (req, res) => {
-  try {
-    const { token, password } = req.body;
-    if (typeof token !== "string" || !token || typeof password !== "string") {
-      return res.status(400).json({ message: "Token and new password are required" });
-    }
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
-    }
-
-    const resetToken = await prisma.passwordResetToken.findUnique({
-      where: { tokenHash: hashToken(token) },
-    });
-    if (!resetToken || resetToken.usedAt || resetToken.expiresAt < new Date()) {
-      return res.status(400).json({ message: "This reset link is invalid or has expired" });
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 10);
-    await prisma.$transaction([
-      prisma.user.update({ where: { id: resetToken.userId }, data: { password: hashedPassword } }),
-      prisma.passwordResetToken.update({ where: { id: resetToken.id }, data: { usedAt: new Date() } }),
-      prisma.passwordResetToken.deleteMany({ where: { userId: resetToken.userId, id: { not: resetToken.id } } }),
-    ]);
-
-    return res.status(200).json({ message: "Password updated. You can log in now." });
-  } catch (error) {
-    console.error("Reset password error:", error);
-    return res.status(500).json({ message: "Internal server error" });
+app.post("/reset-password", wrap("Reset password", async (req, res) => {
+  const { token, password } = req.body;
+  if (typeof token !== "string" || !token || typeof password !== "string") {
+    return res.status(400).json({ message: "Token and new password are required" });
   }
-});
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
+  }
+
+  const resetToken = await prisma.passwordResetToken.findUnique({ where: { tokenHash: hashToken(token) } });
+  if (!resetToken || resetToken.usedAt || resetToken.expiresAt < new Date()) {
+    return res.status(400).json({ message: "This reset link is invalid or has expired" });
+  }
+
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: resetToken.userId }, data: { password: await bcrypt.hash(password, 10) } }),
+    prisma.passwordResetToken.update({ where: { id: resetToken.id }, data: { usedAt: new Date() } }),
+    prisma.passwordResetToken.deleteMany({ where: { userId: resetToken.userId, id: { not: resetToken.id } } }),
+    prisma.session.deleteMany({ where: { userId: resetToken.userId } }),
+  ]);
+
+  return res.status(200).json({ message: "Password updated. You can log in now." });
+}));
+
+// ---------- polls ----------
+
+// scope: "public" (default), "mine" (your polls incl. private), "all" (admins only)
+app.get("/polls", wrap("Fetch polls", async (req, res) => {
+  const scope = req.query.scope || "public";
+  let where = { visibility: "public" };
+  if (scope === "mine") {
+    if (!req.user) return res.status(401).json({ message: "Please log in again" });
+    where = { createdById: req.user.id };
+  } else if (scope === "all") {
+    if (!req.user?.isAdmin) return res.status(403).json({ message: "Admins only" });
+    where = {};
+  }
+
+  const polls = await prisma.poll.findMany({ where, include: { options: true }, orderBy: { createdAt: "desc" } });
+  return res.status(200).json(await serializePolls(polls, req.user));
+}));
+
+// Private polls are unlisted: reachable by direct link only.
+app.get("/polls/:pollId", wrap("Fetch poll", async (req, res) => {
+  const poll = await prisma.poll.findUnique({ where: { id: req.params.pollId }, include: { options: true } });
+  if (!poll) return res.status(404).json({ message: "Poll not found" });
+  return res.status(200).json(await serializePolls(poll, req.user));
+}));
+
+app.post("/polls", requireAuth, wrap("Create poll", async (req, res) => {
+  const { question, description, category = "General", visibility = "public", allowMultiple = false, tags = [], expiresAt, options = [] } = req.body;
+
+  const trimmedQuestion = typeof question === "string" ? question.trim() : "";
+  const trimmedDescription = typeof description === "string" ? description.trim() : "";
+  const optionTexts = Array.isArray(options)
+    ? options.map((option) => (typeof option === "string" ? option : option?.text)).map((text) => (typeof text === "string" ? text.trim() : "")).filter(Boolean)
+    : [];
+  const uniqueOptions = [...new Map(optionTexts.map((text) => [text.toLowerCase(), text])).values()];
+  const parsedExpiresAt = new Date(expiresAt);
+
+  if (!trimmedQuestion || trimmedQuestion.length > 200) {
+    return res.status(400).json({ message: "Question is required (max 200 characters)" });
+  }
+  if (trimmedDescription.length > 500) {
+    return res.status(400).json({ message: "Description can be at most 500 characters" });
+  }
+  if (uniqueOptions.length < 2 || uniqueOptions.length > MAX_OPTIONS) {
+    return res.status(400).json({ message: `Add between 2 and ${MAX_OPTIONS} different options` });
+  }
+  if (uniqueOptions.some((text) => text.length > 100)) {
+    return res.status(400).json({ message: "Options can be at most 100 characters" });
+  }
+  if (Number.isNaN(parsedExpiresAt.getTime()) || parsedExpiresAt <= new Date() || parsedExpiresAt > new Date(Date.now() + MAX_POLL_DAYS * 864e5)) {
+    return res.status(400).json({ message: `End time must be in the next ${MAX_POLL_DAYS} days` });
+  }
+
+  const poll = await prisma.$transaction(async (tx) => {
+    const created = await tx.poll.create({
+      data: {
+        question: trimmedQuestion,
+        description: trimmedDescription || null,
+        category: CATEGORIES.includes(category) ? category : "General",
+        visibility: VISIBILITIES.includes(visibility) ? visibility : "public",
+        allowMultiple: Boolean(allowMultiple),
+        tags: normalizeTags(tags),
+        expiresAt: parsedExpiresAt,
+        createdBy: req.user.username,
+        createdById: req.user.id,
+      },
+    });
+    for (const text of uniqueOptions) {
+      await tx.option.create({ data: { text, pollId: created.id } });
+    }
+    return tx.poll.findUnique({ where: { id: created.id }, include: { options: true } });
+  });
+
+  return res.status(201).json(await serializePolls(poll, req.user));
+}));
+
+app.put("/polls/:pollId", requireAuth, wrap("Update poll", async (req, res) => {
+  const poll = await prisma.poll.findUnique({ where: { id: req.params.pollId } });
+  if (!poll) return res.status(404).json({ message: "Poll not found" });
+  if (!canManage(poll, req.user)) return res.status(403).json({ message: "You can only edit your own polls" });
+
+  const { question, description, category, visibility, allowMultiple, tags, expiresAt } = req.body;
+  const data = {};
+  if (typeof question === "string") {
+    if (!question.trim() || question.trim().length > 200) return res.status(400).json({ message: "Question is required (max 200 characters)" });
+    data.question = question.trim();
+  }
+  if (typeof description === "string") data.description = description.trim().slice(0, 500) || null;
+  if (CATEGORIES.includes(category)) data.category = category;
+  if (VISIBILITIES.includes(visibility)) data.visibility = visibility;
+  if (typeof allowMultiple === "boolean") data.allowMultiple = allowMultiple;
+  if (tags !== undefined) data.tags = normalizeTags(tags);
+  if (expiresAt !== undefined) {
+    const parsed = new Date(expiresAt);
+    if (Number.isNaN(parsed.getTime()) || parsed > new Date(Date.now() + MAX_POLL_DAYS * 864e5)) {
+      return res.status(400).json({ message: `End time must be within ${MAX_POLL_DAYS} days` });
+    }
+    data.expiresAt = parsed < new Date() ? new Date() : parsed;
+  }
+
+  const updated = await prisma.poll.update({ where: { id: poll.id }, data, include: { options: true } });
+  return res.status(200).json(await serializePolls(updated, req.user));
+}));
+
+app.delete("/polls/:pollId", requireAuth, wrap("Delete poll", async (req, res) => {
+  const poll = await prisma.poll.findUnique({ where: { id: req.params.pollId } });
+  if (!poll) return res.status(404).json({ message: "Poll not found" });
+  if (!canManage(poll, req.user)) return res.status(403).json({ message: "You can only delete your own polls" });
+
+  await prisma.$transaction([
+    prisma.vote.deleteMany({ where: { pollId: poll.id } }),
+    prisma.option.deleteMany({ where: { pollId: poll.id } }),
+    prisma.poll.delete({ where: { id: poll.id } }),
+  ]);
+  return res.status(200).json({ message: "Poll deleted" });
+}));
+
+app.post("/polls/:pollId/vote", requireAuth, wrap("Vote", async (req, res) => {
+  const { optionIds } = req.body;
+  const userId = req.user.id;
+  const pollId = req.params.pollId;
+
+  if (!Array.isArray(optionIds) || optionIds.length === 0) {
+    return res.status(400).json({ message: "Pick at least one option" });
+  }
+
+  const poll = await prisma.poll.findUnique({ where: { id: pollId }, include: { options: { select: { id: true } } } });
+  if (!poll) return res.status(404).json({ message: "Poll not found" });
+  if (poll.expiresAt <= new Date()) return res.status(409).json({ message: "This poll has ended" });
+
+  const selected = [...new Set(optionIds.filter(Boolean))];
+  if (!poll.allowMultiple && selected.length > 1) {
+    return res.status(400).json({ message: "This poll allows only one choice" });
+  }
+  const valid = new Set(poll.options.map((option) => option.id));
+  if (selected.some((id) => !valid.has(id))) {
+    return res.status(400).json({ message: "One or more options do not belong to this poll" });
+  }
+
+  await prisma.$transaction([
+    prisma.vote.deleteMany({ where: { userId, pollId } }),
+    prisma.vote.createMany({ data: selected.map((optionId) => ({ userId, pollId, optionId })) }),
+  ]);
+
+  const updated = await prisma.poll.findUnique({ where: { id: pollId }, include: { options: true } });
+  return res.status(200).json(await serializePolls(updated, req.user));
+}));
+
+app.delete("/polls/:pollId/vote", requireAuth, wrap("Remove vote", async (req, res) => {
+  const poll = await prisma.poll.findUnique({ where: { id: req.params.pollId }, include: { options: true } });
+  if (!poll) return res.status(404).json({ message: "Poll not found" });
+  if (poll.expiresAt <= new Date()) return res.status(409).json({ message: "This poll has ended" });
+
+  await prisma.vote.deleteMany({ where: { userId: req.user.id, pollId: poll.id } });
+  return res.status(200).json(await serializePolls(poll, req.user));
+}));
+
+app.use((req, res) => res.status(404).json({ message: "Not found" }));
 
 const port = process.env.PORT || 5000;
 app.listen(port, () => console.log(`Server running on port ${port}`));
