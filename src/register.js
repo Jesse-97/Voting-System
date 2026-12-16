@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import React, { useState } from "react";
 import "./register.css";
 import Toast from "./Toast.js";
+import { API_BASE_URL } from "./api.js";
 
 export default function Register() {
   const [username, setUsername] = useState("");
@@ -27,10 +28,9 @@ export default function Register() {
       return;
     }
 
-    console.log("Register:", { username, password });
 
     try {
-      const res = await fetch(`${process.env.REACT_APP_API_URL}/register`, {
+      const res = await fetch(`${API_BASE_URL}/register`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

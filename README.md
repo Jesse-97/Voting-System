@@ -2,99 +2,46 @@
 
  A lightweight React + Express voting/polling app prototype. This repo contains a React frontend (root) and a small Express + MongoDB backend (in `backend/`). It's designed for local development and quick experimentation with creating polls, voting, searching (including tags), and basic per-user poll management.
 
-Live Link: https://voting-system-coral-five.vercel.app/
+Live Link: https://vote.greeman.in/
 
  ## Highlights
 
- - React SPA using React Router (pages: Login, Register, Home, Create, User Menu).
- - Express backend with MongoDB (user registration + login endpoints).
- - Local persistence of polls in browser `localStorage` (simple prototype storage).
- - Features: create polls (options, tags, settings), search by question or tag, vote with popup UI, per-card pie chart preview, user-managed polls (edit/delete), owner-only edits.
+ - React SPA (React Router): Login, Register, Home, Create, User Menu.
+ - Express + Prisma backend on PostgreSQL: users, polls, options and votes all live in the database.
+ - Passwords hashed with bcrypt; single- and multi-choice polls, tags, search, per-user poll management.
+ - Deployed on Vercel as two services: the frontend at `/` and the backend at `/_/backend`.
 
- ## Project structure
+ ## Local setup
 
- ```
- Voting-System/
- ├─ backend/            # Express server and Mongoose models
- │  ├─ server.js
- │  └─ models/
- │     └─ User.js
- ├─ public/             # static assets, index.html, media
- ├─ src/                # React app
- │  ├─ App.js
- │  ├─ index.js
- │  ├─ login.js
- │  ├─ register.js
- │  ├─ home.js
- │  ├─ create.js
- │  ├─ userMenu.js
- │  ├─ pollStorage.js    # shared browser persistence helpers
- │  └─ *.css
- ├─ package.json        # frontend scripts & deps
- └─ backend/package.json
+ ```bash
+ npm install                 # frontend
+ cd backend && npm install   # backend (also runs prisma generate)
  ```
 
- ## Quick setup (Windows PowerShell)
-
- 1. Install dependencies for both frontend and backend
-
- ```powershell
- # from repo root (frontend)
- npm install
-
- # backend
- Set-Location .\backend
- npm install
- Set-Location ..\
- ```
-
- 2. Backend configuration
-
- - Create a `.env` file in `backend/` with a MongoDB connection string:
+ Create `backend/.env`:
 
  ```text
- MONGO_URI=mongodb+srv://<user>:<password>@cluster0.example.mongodb.net/mydb?retryWrites=true&w=majority
+ DATABASE_URL=postgresql://USER:PASSWORD@HOST/DB?sslmode=require
  ```
 
- - Start the backend server (from `backend/`):
+ Create the tables, then start the backend:
 
- ```powershell
- # in backend/
- node server.js
- # (or use nodemon if you have it installed)
+ ```bash
+ cd backend
+ npm run db:push
+ npm start                   # http://localhost:5000
  ```
 
- The server listens on port 5000 by default.
+ Start the frontend pointing at the local backend:
 
- 3. Start the frontend (from repo root)
-
- ```powershell
- npm start
+ ```bash
+ REACT_APP_API_URL=http://localhost:5000 npm start
  ```
 
- Open http://localhost:3000 in your browser.
+ In production the frontend calls the same-origin `/_/backend`, so `REACT_APP_API_URL` should be left unset on Vercel.
 
- ## Usage notes
+ ## Deploying on Vercel
 
- - Register a new user via the Register page (sends POST /register to backend).
- - Login with the registered user (POST /login). On success the user object is saved to `localStorage` and the app navigates to Home.
- - Create polls via the Create dialog. Polls are stored in browser `localStorage` for now. Each poll records its creator username and (if available) creator id.
- - Click a poll card on the Home page to open a voting popup. Votes are persisted in the poll object under `votesByUser`.
- - Use the search bar to find polls by question or tag (select mode). The tag mode supports suggestions gathered from existing polls.
- - Open User Menu from the sidebar to manage polls you created (Modify / Delete). The UI restricts modify/delete operations to the poll owner.
-
- ## Data persistence
-
- - Users: persisted in MongoDB (backend). Passwords are hashed with bcrypt.
- - Polls: persisted in the browser `localStorage` (key: `polls_all`). This was intentionally chosen for a quick prototype; for production you'd move polls to the server (MongoDB) and implement server-side authorization.
-
- ## Development tips and next steps
-
- - Move poll storage to the backend and add server-side access controls. Right now owner checks happen in the client using the stored `createdById` and `localStorage` user details.
- - Add stronger validation and error handling on backend endpoints.
- - Add tests for API endpoints and React components.
-
- ## Troubleshooting
-
- - If the frontend cannot reach the backend, ensure the backend is running on port 5000 and CORS is enabled (the server already uses `cors()` in `backend/server.js`).
- - For Mongo connection errors, confirm `MONGO_URI` is correct and network access to the cluster is allowed.
+ 1. Set `DATABASE_URL` in the Vercel project's environment variables (any Postgres works; Neon's free tier is enough).
+ 2. Run `npm run db:push` once from `backend/` against that database.
+ 3. Deploy. `GET /_/backend/health` returns `{"ok":true,"db":"up"}` when the database is reachable.

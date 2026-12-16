@@ -2,9 +2,9 @@ import { useNavigate, useLocation } from "react-router-dom";
 import React, { useEffect, useMemo, useState } from "react";
 import "./home.css";
 import CreatePoll from "./create.js";
+import { API_BASE_URL } from "./api.js";
 
 const MAX_POLL_CARDS = 8;
-const API_BASE_URL = process.env.REACT_APP_API_URL || "";
 
 const PIE_COLORS = ["#4fc3f7", "#81c784", "#ffb74d", "#e57373", "#ba68c8"];
 

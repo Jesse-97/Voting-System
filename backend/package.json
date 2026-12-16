@@ -1,11 +1,12 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "main": "index.js",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
     "start": "node server.js",
-    "build": "npx prisma generate --schema ../prisma/schema.prisma"
+    "build": "prisma generate",
+    "postinstall": "prisma generate",
+    "db:push": "prisma db push"
   },
   "keywords": [],
   "author": "",
@@ -18,5 +19,8 @@
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
     "prisma": "^5.22.0"
+  },
+  "prisma": {
+    "schema": "prisma/schema.prisma"
   }
 }

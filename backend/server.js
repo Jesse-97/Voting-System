@@ -7,8 +7,14 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-app.listen(5000, () => {
-  console.log(`Server running on port 5000`);
+app.get("/health", async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return res.status(200).json({ ok: true, db: "up" });
+  } catch (error) {
+    console.error("Health check error:", error);
+    return res.status(503).json({ ok: false, db: "down" });
+  }
 });
 
 async function attachVoteCounts(polls) {
@@ -409,3 +415,11 @@ app.post("/register", async (req, res) => {
     return res.status(500).json({ message: "Internal server error" });
   }
 });
+
+// Vercel imports the app; locally, run it as a normal server.
+if (require.main === module) {
+  const port = process.env.PORT || 5000;
+  app.listen(port, () => console.log(`Server running on port ${port}`));
+}
+
+module.exports = app;

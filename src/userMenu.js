@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import "./userMenu.css";
 
-const API_BASE_URL = process.env.REACT_APP_API_URL || "";
+import { API_BASE_URL } from "./api.js";
 
 function getVisiblePolls(polls, user, isAdmin) {
   if (!user) {

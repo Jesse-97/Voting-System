@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import React, { useState } from "react";
 import "./login.css";
 import Toast from "./Toast.js";
+import { API_BASE_URL } from "./api.js";
 
 export default function Login() {
   const [username, setUsername] = useState("");
@@ -17,10 +18,9 @@ export default function Login() {
       return;
     }
 
-    console.log("Login:", { username, password });
 
     try {
-      const res = await fetch(`${process.env.REACT_APP_API_URL}/login`, {
+      const res = await fetch(`${API_BASE_URL}/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
