@@ -40,3 +40,6 @@ export const StopIcon = line(<><circle cx="12" cy="12" r="9" /><path d="M9 9h6v6
 export const HomeIcon = line(<><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" /></>);
 export const LockSmallIcon = line(<><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>);
 export const RefreshIcon = line(<><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8" /><path d="M21 3v5h-5" /></>);
+export const ChatIcon = line(<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />);
+export const SendIcon = line(<><path d="M22 2 11 13" /><path d="M22 2 15 22l-4-9-9-4z" /></>);
+export const ArrowDownIcon = line(<path d="M12 5v14M5 12l7 7 7-7" />);

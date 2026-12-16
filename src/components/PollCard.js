@@ -1,5 +1,5 @@
 import React from "react";
-import { CheckIcon, ClockIcon, LockSmallIcon } from "./Icons.js";
+import { ChatIcon, CheckIcon, ClockIcon, LockSmallIcon } from "./Icons.js";
 import { endingSoon, isEnded, leadingOptionIds, optionColor, percent, pieGradient, relativeTime, timeLeft } from "../lib/polls.js";
 
 export function StatusPill({ poll }) {
@@ -73,8 +73,16 @@ export default function PollCard({ poll, onOpen, onTagClick }) {
       </div>
 
       <footer className="poll-card-footer">
-        <span>
-          {poll.voterCount} {poll.voterCount === 1 ? "voter" : "voters"} · {poll.options.length} options
+        <span className="footer-left">
+          {poll.voterCount} {poll.voterCount === 1 ? "voter" : "voters"}
+          <button
+            className="chat-count"
+            onClick={() => onOpen(poll, "discussion")}
+            aria-label={`${poll.messageCount || 0} messages. Open discussion`}
+            title="Open discussion"
+          >
+            <ChatIcon size={13} /> {poll.messageCount || 0}
+          </button>
         </span>
         {voted ? (
           <span className="voted">
