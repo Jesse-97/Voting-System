@@ -14,6 +14,9 @@ const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_OPTIONS = 10;
 const MAX_POLL_DAYS = 90;
+const MAX_MESSAGE_LENGTH = 1000;
+const MESSAGE_PAGE = 50;
+const MESSAGE_COOLDOWN_MS = 1500;
 const CATEGORIES = ["General", "Technology", "Sports", "Entertainment", "Education"];
 const VISIBILITIES = ["public", "private"];
 const APP_URL = (process.env.APP_URL || "https://vision.greeman.in").replace(/\/$/, "");
@@ -101,14 +104,16 @@ async function serializePolls(polls, user) {
   const optionIds = list.flatMap((poll) => poll.options.map((option) => option.id));
   const pollIds = list.map((poll) => poll.id);
 
-  const [counts, myVotes] = await Promise.all([
+  const [counts, myVotes, messageCounts] = await Promise.all([
     optionIds.length
       ? prisma.vote.groupBy({ by: ["optionId"], where: { optionId: { in: optionIds } }, _count: { optionId: true } })
       : [],
     user && pollIds.length
       ? prisma.vote.findMany({ where: { userId: user.id, pollId: { in: pollIds } }, select: { pollId: true, optionId: true } })
       : [],
+    pollIds.length ? prisma.message.groupBy({ by: ["pollId"], where: { pollId: { in: pollIds } }, _count: { pollId: true } }) : [],
   ]);
+  const messageCountMap = new Map(messageCounts.map((row) => [row.pollId, row._count.pollId]));
 
   const countMap = new Map(counts.map((entry) => [entry.optionId, entry._count.optionId]));
   const voterCounts = pollIds.length
@@ -136,6 +141,7 @@ async function serializePolls(polls, user) {
       totalVotes: options.reduce((sum, option) => sum + option.voteCount, 0),
       voterCount: votersPerPoll.get(poll.id) || 0,
       myOptionIds: myVotes.filter((vote) => vote.pollId === poll.id).map((vote) => vote.optionId),
+      messageCount: messageCountMap.get(poll.id) || 0,
     };
   });
 
@@ -390,6 +396,7 @@ app.delete("/polls/:pollId", requireAuth, wrap("Delete poll", async (req, res) =
   if (!canManage(poll, req.user)) return res.status(403).json({ message: "You can only delete your own polls" });
 
   await prisma.$transaction([
+    prisma.message.deleteMany({ where: { pollId: poll.id } }),
     prisma.vote.deleteMany({ where: { pollId: poll.id } }),
     prisma.option.deleteMany({ where: { pollId: poll.id } }),
     prisma.poll.delete({ where: { id: poll.id } }),
@@ -435,6 +442,75 @@ app.delete("/polls/:pollId/vote", requireAuth, wrap("Remove vote", async (req, r
 
   await prisma.vote.deleteMany({ where: { userId: req.user.id, pollId: poll.id } });
   return res.status(200).json(await serializePolls(poll, req.user));
+}));
+
+// ---------- discussion ----------
+
+const serializeMessage = (message, user, poll) => ({
+  id: message.id,
+  body: message.body,
+  createdAt: message.createdAt,
+  userId: message.userId,
+  username: message.user.username,
+  isPollAuthor: message.userId === poll.createdById,
+  canDelete: Boolean(user && (user.isAdmin || user.id === message.userId || user.id === poll.createdById)),
+});
+
+// Newest page by default; pass ?before=<messageId> to load older ones. Returned oldest-first.
+app.get("/polls/:pollId/messages", wrap("Fetch messages", async (req, res) => {
+  const poll = await prisma.poll.findUnique({ where: { id: req.params.pollId } });
+  if (!poll) return res.status(404).json({ message: "Poll not found" });
+
+  let cursor = null;
+  if (req.query.before) {
+    cursor = await prisma.message.findUnique({ where: { id: String(req.query.before) } });
+    if (!cursor || cursor.pollId !== poll.id) return res.status(400).json({ message: "Unknown message" });
+  }
+
+  const rows = await prisma.message.findMany({
+    where: { pollId: poll.id, ...(cursor ? { createdAt: { lt: cursor.createdAt } } : {}) },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: MESSAGE_PAGE + 1,
+    include: { user: { select: { username: true } } },
+  });
+
+  const hasMore = rows.length > MESSAGE_PAGE;
+  const page = rows.slice(0, MESSAGE_PAGE).reverse();
+  const total = await prisma.message.count({ where: { pollId: poll.id } });
+  return res.status(200).json({ messages: page.map((m) => serializeMessage(m, req.user, poll)), hasMore, total });
+}));
+
+app.post("/polls/:pollId/messages", requireAuth, wrap("Send message", async (req, res) => {
+  const poll = await prisma.poll.findUnique({ where: { id: req.params.pollId } });
+  if (!poll) return res.status(404).json({ message: "Poll not found" });
+
+  const body = typeof req.body.body === "string" ? req.body.body.replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim() : "";
+  if (!body) return res.status(400).json({ message: "Write a message first" });
+  if (body.length > MAX_MESSAGE_LENGTH) {
+    return res.status(400).json({ message: `Messages can be at most ${MAX_MESSAGE_LENGTH} characters` });
+  }
+
+  const recent = await prisma.message.findFirst({
+    where: { userId: req.user.id, createdAt: { gt: new Date(Date.now() - MESSAGE_COOLDOWN_MS) } },
+  });
+  if (recent) return res.status(429).json({ message: "You're sending messages too fast. Wait a moment." });
+
+  const message = await prisma.message.create({
+    data: { pollId: poll.id, userId: req.user.id, body },
+    include: { user: { select: { username: true } } },
+  });
+  return res.status(201).json(serializeMessage(message, req.user, poll));
+}));
+
+app.delete("/polls/:pollId/messages/:messageId", requireAuth, wrap("Delete message", async (req, res) => {
+  const message = await prisma.message.findUnique({ where: { id: req.params.messageId }, include: { poll: true } });
+  if (!message || message.pollId !== req.params.pollId) return res.status(404).json({ message: "Message not found" });
+
+  const allowed = req.user.isAdmin || req.user.id === message.userId || req.user.id === message.poll.createdById;
+  if (!allowed) return res.status(403).json({ message: "You can't delete this message" });
+
+  await prisma.message.delete({ where: { id: message.id } });
+  return res.status(200).json({ message: "Message deleted" });
 }));
 
 app.use((req, res) => res.status(404).json({ message: "Not found" }));

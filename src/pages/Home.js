@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import AppShell from "../components/AppShell.js";
 import Modal from "../components/Modal.js";
 import PollCard, { PollCardSkeleton } from "../components/PollCard.js";
@@ -31,6 +31,8 @@ export default function Home() {
   const toast = useToast();
   const navigate = useNavigate();
   const { pollId } = useParams();
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get("view") === "discussion" ? "discussion" : "results";
   const searchRef = useRef(null);
 
   const [polls, setPolls] = useState([]);
@@ -268,7 +270,7 @@ export default function Home() {
             </p>
             <div className="poll-grid">
               {visible.map((poll) => (
-                <PollCard key={poll.id} poll={poll} onOpen={(p) => navigate(`/poll/${p.id}`)} onTagClick={(tag) => setQuery(`#${tag}`)} />
+                <PollCard key={poll.id} poll={poll} onOpen={(p, view) => navigate(`/poll/${p.id}${view === "discussion" ? "?view=discussion" : ""}`)} onTagClick={(tag) => setQuery(`#${tag}`)} />
               ))}
             </div>
           </>
@@ -277,7 +279,15 @@ export default function Home() {
 
       {activePoll && !editing && (
         <Modal onClose={() => navigate("/home")} size="lg" labelledBy="poll-view-title">
-          <PollView poll={activePoll} user={user} onChange={replacePoll} onEdit={setEditing} headingId="poll-view-title" />
+          <PollView
+            key={`${activePoll.id}-${initialTab}`}
+            poll={activePoll}
+            user={user}
+            onChange={replacePoll}
+            onEdit={setEditing}
+            headingId="poll-view-title"
+            initialTab={initialTab}
+          />
         </Modal>
       )}
 

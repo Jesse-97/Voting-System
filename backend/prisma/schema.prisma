@@ -19,6 +19,7 @@ model User {
   votes       Vote[]
   resetTokens PasswordResetToken[]
   sessions    Session[]
+  messages    Message[]
 }
 
 model Poll {
@@ -36,6 +37,7 @@ model Poll {
   user          User     @relation(fields: [createdById], references: [id])
   options       Option[]
   votes         Vote[]
+  messages      Message[]
 }
 
 model Option {
@@ -79,4 +81,16 @@ model Session {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  pollId    String
+  poll      Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([pollId, createdAt])
 }
