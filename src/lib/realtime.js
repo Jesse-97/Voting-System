@@ -1,40 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
 
-// One shared Ably connection, created lazily. Resolves to null when realtime isn't configured,
-// in which case callers fall back to polling.
+// One shared Ably connection, created lazily. Resolves to null when realtime isn't available
+// (not configured, or not logged in), in which case callers fall back to polling.
 let clientPromise = null;
 
-// Ably's browser SDK is loaded from Ably's CDN on first use instead of being bundled.
-const ABLY_SDK = "https://cdn.ably.com/lib/ably.min-2.js";
-let sdkPromise = null;
-function loadSdk() {
-  if (window.Ably) return Promise.resolve(window.Ably);
-  if (!sdkPromise) {
-    sdkPromise = new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = ABLY_SDK;
-      script.async = true;
-      script.crossOrigin = "anonymous";
-      script.onload = () => (window.Ably ? resolve(window.Ably) : reject(new Error("Ably SDK missing")));
-      script.onerror = () => {
-        sdkPromise = null;
-        reject(new Error("Couldn't load Ably SDK"));
-      };
-      document.head.appendChild(script);
-    });
-  }
-  return sdkPromise;
-}
+// Ably's device SDK can't go through this app's Babel setup, so it's loaded as a pinned ES module from jsDelivr.
+const ABLY_DEVICE_SDK = "https://cdn.jsdelivr.net/npm/@ably/pubsub-device@3.4.0/+esm";
 
 export function getRealtime() {
   if (!clientPromise) {
     clientPromise = (async () => {
       const first = await api("/realtime/token");
       if (first.enabled === false) return null;
-      const Ably = await loadSdk();
+      const { createClient } = await import(/* webpackIgnore: true */ ABLY_DEVICE_SDK);
       let initial = first;
-      return new Ably.Realtime({
+      return createClient({
         authCallback: async (_params, callback) => {
           try {
             const token = initial || (await api("/realtime/token"));

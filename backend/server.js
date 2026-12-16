@@ -5,10 +5,10 @@ const crypto = require("crypto");
 require("dotenv").config();
 const prisma = require("./prisma.js");
 const { sendPasswordResetEmail } = require("./mailer.js");
-const Ably = require("ably");
+const { createHttpClient } = require("@ably/pubsub-server");
 
 // Realtime is optional: without ABLY_API_KEY the app falls back to polling.
-const ably = process.env.ABLY_API_KEY ? new Ably.Rest({ key: process.env.ABLY_API_KEY }) : null;
+const ably = process.env.ABLY_API_KEY ? createHttpClient({ key: process.env.ABLY_API_KEY }) : null;
 const pollChannel = (pollId) => `poll:${pollId}`;
 async function broadcast(pollId, name, data) {
   if (!ably) return;
@@ -472,13 +472,13 @@ app.delete("/polls/:pollId/vote", requireAuth, wrap("Remove vote", async (req, r
 
 // ---------- realtime ----------
 
-// Browsers get a short-lived token that can only listen (and, when logged in, show presence/typing).
+// Logged-in browsers get a short-lived, listen-only token (plus presence for "who's here" and typing).
+// Ably's per-user pricing needs every connection to name a user, so logged-out visitors use polling instead.
 app.get("/realtime/token", wrap("Realtime token", async (req, res) => {
-  if (!ably) return res.status(200).json({ enabled: false });
-  const capability = { "poll:*": req.user ? ["subscribe", "presence"] : ["subscribe"] };
+  if (!ably || !req.user) return res.status(200).json({ enabled: false });
   const tokenRequest = await ably.auth.createTokenRequest({
-    clientId: req.user ? req.user.username : undefined,
-    capability: JSON.stringify(capability),
+    clientId: req.user.username,
+    capability: JSON.stringify({ "poll:*": ["subscribe", "presence"] }),
     ttl: 60 * 60 * 1000,
   });
   return res.status(200).json(tokenRequest);
