@@ -2,7 +2,11 @@
 const fs = require("fs");
 const path = require("path");
 const satori = require("satori").default;
-const { Resvg } = require("@resvg/resvg-js");
+const { Resvg, initWasm } = require("@resvg/resvg-wasm");
+
+// The WebAssembly build is shipped in assets/ so the serverless bundle always includes it.
+let wasmReady = null;
+const ensureWasm = () => (wasmReady ||= initWasm(fs.readFileSync(path.join(__dirname, "assets", "resvg.wasm"))));
 
 const font = (pkg, file) => fs.readFileSync(path.join(path.dirname(require.resolve(`${pkg}/package.json`)), "files", file));
 const FONTS = [
@@ -112,8 +116,8 @@ function siteTree() {
 }
 
 async function render(tree) {
-  const svg = await satori(tree, { width: W, height: H, fonts: FONTS });
-  return new Resvg(svg, { fitTo: { mode: "width", value: W } }).render().asPng();
+  const [svg] = await Promise.all([satori(tree, { width: W, height: H, fonts: FONTS }), ensureWasm()]);
+  return Buffer.from(new Resvg(svg, { fitTo: { mode: "width", value: W } }).render().asPng());
 }
 
 module.exports = {

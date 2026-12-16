@@ -628,13 +628,21 @@ app.get("/poll/:pollId", wrap("Poll preview", async (req, res) => {
   }));
 }));
 
-app.get("/og/poll/:file", wrap("Poll preview image", async (req, res) => {
-  const pollId = req.params.file.replace(/\.png$/, "");
-  const poll = await prisma.poll.findUnique({ where: { id: pollId }, include: { options: true } });
-  const png = poll ? await renderPollImage(await serializePolls(poll, null)) : await renderSiteImage();
-  res.set("Cache-Control", "public, max-age=300, s-maxage=600, stale-while-revalidate=86400");
-  return res.status(poll ? 200 : 404).type("png").send(png);
-}));
+app.get("/og/poll/:file", async (req, res) => {
+  try {
+    const pollId = req.params.file.replace(/\.png$/, "");
+    const poll = await prisma.poll.findUnique({ where: { id: pollId }, include: { options: true } });
+    const png = poll ? await renderPollImage(await serializePolls(poll, null)) : await renderSiteImage();
+    res.set("Cache-Control", "public, max-age=300, s-maxage=600, stale-while-revalidate=86400");
+    return res.status(poll ? 200 : 404).type("png").send(png);
+  } catch (error) {
+    console.error("Poll preview image error:", error);
+    // Fall back to the static site card so previews never show a broken image.
+    res.set("X-Render-Error", String(error.message || error).replace(/[^\x20-\x7E]/g, "").slice(0, 200));
+    res.set("Cache-Control", "no-store");
+    return res.redirect(302, "/og-image.png");
+  }
+});
 
 app.use((req, res) => res.status(404).json({ message: "Not found" }));
 
