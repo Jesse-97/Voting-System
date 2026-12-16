@@ -638,9 +638,9 @@ app.get("/og/poll/:file", async (req, res) => {
   } catch (error) {
     console.error("Poll preview image error:", error);
     // Fall back to the static site card so previews never show a broken image.
-    res.set("X-Render-Error", String(error.message || error).replace(/[^\x20-\x7E]/g, "").slice(0, 200));
+    const reason = String(error.message || error).replace(/[^\x20-\x7E]/g, "").slice(0, 200);
     res.set("Cache-Control", "no-store");
-    return res.redirect(302, "/og-image.png");
+    return res.redirect(302, `/og-image.png?fallback=${encodeURIComponent(reason)}`);
   }
 });
 
