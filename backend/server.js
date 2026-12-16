@@ -6,7 +6,6 @@ require("dotenv").config();
 const prisma = require("./prisma.js");
 const { sendPasswordResetEmail } = require("./mailer.js");
 const { createHttpClient } = require("@ably/pubsub-server");
-const { renderPollImage, renderSiteImage } = require("./og.js");
 
 // Realtime is optional: without ABLY_API_KEY the app falls back to polling.
 const ably = process.env.ABLY_API_KEY ? createHttpClient({ key: process.env.ABLY_API_KEY }) : null;
@@ -630,6 +629,12 @@ app.get("/poll/:pollId", wrap("Poll preview", async (req, res) => {
 
 app.get("/og/poll/:file", async (req, res) => {
   try {
+    const cards = require("./preview-cards.js");
+    const renderPollImage = cards.renderPollImage || cards.default?.renderPollImage;
+    const renderSiteImage = cards.renderSiteImage || cards.default?.renderSiteImage;
+    if (typeof renderPollImage !== "function") {
+      throw new Error(`preview-cards export: ${typeof cards} [${Object.keys(cards || {}).join(",")}]`);
+    }
     const pollId = req.params.file.replace(/\.png$/, "");
     const poll = await prisma.poll.findUnique({ where: { id: pollId }, include: { options: true } });
     const png = poll ? await renderPollImage(await serializePolls(poll, null)) : await renderSiteImage();
