@@ -416,10 +416,7 @@ app.post("/register", async (req, res) => {
   }
 });
 
-// Vercel imports the app; locally, run it as a normal server.
-if (require.main === module) {
-  const port = process.env.PORT || 5000;
-  app.listen(port, () => console.log(`Server running on port ${port}`));
-}
+const port = process.env.PORT || 5000;
+app.listen(port, () => console.log(`Server running on port ${port}`));
 
 module.exports = app;
