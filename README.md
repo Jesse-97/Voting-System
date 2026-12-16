@@ -58,3 +58,7 @@ Live Link: https://vision.greeman.in/
  - `RESEND_API_KEY`: Resend API key
  - `MAIL_FROM`: sender, e.g. `Vision <noreply@greeman.in>` (the domain must be verified in Resend)
  - `APP_URL`: public site URL used in the link, e.g. `https://vision.greeman.in`
+
+ ## Link previews
+
+ Shared links show a preview card in WhatsApp, Discord, Telegram, X, LinkedIn and similar apps. The home page uses a static card (`public/og-image.png`). Poll links (`/poll/:id`) are routed to the backend only for link-preview bots (matched by user agent in `vercel.json`), which returns that poll's title, a live description and a rendered 1200×630 image (`/_/backend/og/poll/:id.png`, cached for a few minutes). People opening the same link get the normal app. Add `?og=1` to a poll link to see what the bots get.

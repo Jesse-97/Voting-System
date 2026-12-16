@@ -12,6 +12,32 @@
   },
   "rewrites": [
     {
+      "source": "/poll/:pollId",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Twitterbot|WhatsApp|TelegramBot|Discordbot|Slackbot|Slack-ImgProxy|LinkedInBot|SkypeUriPreview|Pinterestbot|redditbot|Applebot|Googlebot|bingbot|Embedly|vkShare|Iframely|Mastodon|Bluesky|Snapchat|Quora Link Preview|Tumblr|YandexBot|DuckDuckBot|Baiduspider|ia_archiver|OpenGraph).*"
+        }
+      ],
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/poll/:pollId",
+      "has": [
+        {
+          "type": "query",
+          "key": "og",
+          "value": "1"
+        }
+      ],
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
       "source": "/_/backend",
       "destination": {
         "service": "backend"

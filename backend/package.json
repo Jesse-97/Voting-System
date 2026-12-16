@@ -14,12 +14,16 @@
   "description": "",
   "dependencies": {
     "@ably/pubsub-server": "^3.4.0",
+    "@fontsource/quantico": "^5.3.1",
+    "@fontsource/roboto": "^5.3.1",
     "@prisma/client": "^5.22.0",
+    "@resvg/resvg-js": "^2.6.2",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
-    "prisma": "^5.22.0"
+    "prisma": "^5.22.0",
+    "satori": "^0.66.1"
   },
   "prisma": {
     "schema": "prisma/schema.prisma"
