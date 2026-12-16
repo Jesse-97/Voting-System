@@ -213,7 +213,7 @@ export default function PollForm({ poll, onClose, onSaved }) {
                   }
                 }}
                 onBlur={commitTag}
-                placeholder={tags.length ? "Add another" : "e.g. campus, sports (press Enter)"}
+                placeholder={tags.length ? "Add another" : "e.g. sports, music (press Enter)"}
                 maxLength={30}
               />
             )}
