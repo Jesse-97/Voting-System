@@ -5,6 +5,23 @@ const crypto = require("crypto");
 require("dotenv").config();
 const prisma = require("./prisma.js");
 const { sendPasswordResetEmail } = require("./mailer.js");
+const Ably = require("ably");
+
+// Realtime is optional: without ABLY_API_KEY the app falls back to polling.
+const ably = process.env.ABLY_API_KEY ? new Ably.Rest({ key: process.env.ABLY_API_KEY }) : null;
+const pollChannel = (pollId) => `poll:${pollId}`;
+async function broadcast(pollId, name, data) {
+  if (!ably) return;
+  try {
+    // Never let a slow realtime service hold up the actual request.
+    await Promise.race([
+      ably.channels.get(pollChannel(pollId)).publish(name, data),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), 2000)),
+    ]);
+  } catch (error) {
+    console.error(`Realtime publish (${name}) failed:`, error.message);
+  }
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,24}$/;
@@ -147,6 +164,12 @@ async function serializePolls(polls, user) {
 
   return Array.isArray(polls) ? serialized : serialized[0];
 }
+
+const voteTotals = (poll) => ({
+  options: poll.options.map((o) => ({ id: o.id, voteCount: o.voteCount })),
+  totalVotes: poll.totalVotes,
+  voterCount: poll.voterCount,
+});
 
 const canManage = (poll, user) => Boolean(user && (user.isAdmin || poll.createdById === user.id));
 
@@ -431,8 +454,9 @@ app.post("/polls/:pollId/vote", requireAuth, wrap("Vote", async (req, res) => {
     prisma.vote.createMany({ data: selected.map((optionId) => ({ userId, pollId, optionId })) }),
   ]);
 
-  const updated = await prisma.poll.findUnique({ where: { id: pollId }, include: { options: true } });
-  return res.status(200).json(await serializePolls(updated, req.user));
+  const updated = await serializePolls(await prisma.poll.findUnique({ where: { id: pollId }, include: { options: true } }), req.user);
+  await broadcast(pollId, "votes", voteTotals(updated));
+  return res.status(200).json(updated);
 }));
 
 app.delete("/polls/:pollId/vote", requireAuth, wrap("Remove vote", async (req, res) => {
@@ -441,7 +465,23 @@ app.delete("/polls/:pollId/vote", requireAuth, wrap("Remove vote", async (req, r
   if (poll.expiresAt <= new Date()) return res.status(409).json({ message: "This poll has ended" });
 
   await prisma.vote.deleteMany({ where: { userId: req.user.id, pollId: poll.id } });
-  return res.status(200).json(await serializePolls(poll, req.user));
+  const updated = await serializePolls(poll, req.user);
+  await broadcast(poll.id, "votes", voteTotals(updated));
+  return res.status(200).json(updated);
+}));
+
+// ---------- realtime ----------
+
+// Browsers get a short-lived token that can only listen (and, when logged in, show presence/typing).
+app.get("/realtime/token", wrap("Realtime token", async (req, res) => {
+  if (!ably) return res.status(200).json({ enabled: false });
+  const capability = { "poll:*": req.user ? ["subscribe", "presence"] : ["subscribe"] };
+  const tokenRequest = await ably.auth.createTokenRequest({
+    clientId: req.user ? req.user.username : undefined,
+    capability: JSON.stringify(capability),
+    ttl: 60 * 60 * 1000,
+  });
+  return res.status(200).json(tokenRequest);
 }));
 
 // ---------- discussion ----------
@@ -499,7 +539,9 @@ app.post("/polls/:pollId/messages", requireAuth, wrap("Send message", async (req
     data: { pollId: poll.id, userId: req.user.id, body },
     include: { user: { select: { username: true } } },
   });
-  return res.status(201).json(serializeMessage(message, req.user, poll));
+  const payload = serializeMessage(message, req.user, poll);
+  await broadcast(poll.id, "message", { ...payload, canDelete: undefined });
+  return res.status(201).json(payload);
 }));
 
 app.delete("/polls/:pollId/messages/:messageId", requireAuth, wrap("Delete message", async (req, res) => {
@@ -510,6 +552,7 @@ app.delete("/polls/:pollId/messages/:messageId", requireAuth, wrap("Delete messa
   if (!allowed) return res.status(403).json({ message: "You can't delete this message" });
 
   await prisma.message.delete({ where: { id: message.id } });
+  await broadcast(message.pollId, "message.deleted", { id: message.id });
   return res.status(200).json({ message: "Message deleted" });
 }));
 

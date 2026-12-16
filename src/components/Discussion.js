@@ -4,8 +4,11 @@ import { ArrowDownIcon, ChatIcon, SendIcon, TrashIcon } from "./Icons.js";
 import { api } from "../lib/api.js";
 import { relativeTime } from "../lib/polls.js";
 import { useToast } from "../context/toast.js";
+import { usePollChannel, usePresence } from "../lib/realtime.js";
 
 const POLL_MS = 4000;
+const LIVE_POLL_MS = 30000;
+const TYPING_IDLE_MS = 3000;
 const MAX_LENGTH = 1000;
 const GROUP_MS = 5 * 60 * 1000;
 
@@ -39,6 +42,61 @@ export default function Discussion({ poll, user, onRequireLogin, onCountChange }
     return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 60;
   };
 
+  const canDeleteFor = useCallback(
+    (m) => Boolean(user && (user.isAdmin || user.id === m.userId || user.id === poll.createdById)),
+    [user, poll.createdById],
+  );
+
+  const { status, channel } = usePollChannel(poll.id, {
+    message: (incoming) => {
+      setMessages((current) => {
+        if (current.some((m) => m.id === incoming.id)) return current;
+        if (stickToBottom.current) scrollMode.current = "bottom";
+        else setUnseen((n) => n + 1);
+        lastId.current = incoming.id;
+        onCountChange?.((n) => n + 1);
+        return [...current, { ...incoming, canDelete: canDeleteFor(incoming) }];
+      });
+    },
+    "message.deleted": ({ id }) => {
+      setMessages((current) => {
+        if (!current.some((m) => m.id === id)) return current;
+        onCountChange?.((n) => Math.max(0, n - 1));
+        return current.filter((m) => m.id !== id);
+      });
+    },
+  });
+  const live = status === "live";
+  const { members, setTyping } = usePresence(channel, Boolean(user));
+  const typingTimer = useRef(null);
+  const typingNow = useRef(false);
+  const others = members.filter((m) => m.name !== user?.username);
+  const typers = [...new Set(others.filter((m) => m.typing).map((m) => m.name))];
+  const here = new Set(members.map((m) => m.name)).size;
+
+  const noteTyping = (text) => {
+    if (!live) return;
+    if (!typingNow.current && text.trim()) {
+      typingNow.current = true;
+      setTyping(true);
+    }
+    clearTimeout(typingTimer.current);
+    typingTimer.current = setTimeout(() => {
+      typingNow.current = false;
+      setTyping(false);
+    }, TYPING_IDLE_MS);
+  };
+
+  const stopTyping = () => {
+    clearTimeout(typingTimer.current);
+    if (typingNow.current) {
+      typingNow.current = false;
+      setTyping(false);
+    }
+  };
+
+  useEffect(() => () => clearTimeout(typingTimer.current), []);
+
   const refresh = useCallback(
     async (initial = false) => {
       try {
@@ -66,9 +124,13 @@ export default function Discussion({ poll, user, onRequireLogin, onCountChange }
   useEffect(() => {
     scrollMode.current = "bottom";
     refresh(true);
-    const timer = setInterval(() => !document.hidden && refresh(false), POLL_MS);
-    return () => clearInterval(timer);
   }, [refresh]);
+
+  // With a live connection, polling is only a safety net; without one it's how new messages arrive.
+  useEffect(() => {
+    const timer = setInterval(() => !document.hidden && refresh(false), live ? LIVE_POLL_MS : POLL_MS);
+    return () => clearInterval(timer);
+  }, [refresh, live]);
 
   useLayoutEffect(() => {
     const el = listRef.current;
@@ -110,14 +172,20 @@ export default function Discussion({ poll, user, onRequireLogin, onCountChange }
     const body = draft.trim();
     if (!body || sending) return;
     setSending(true);
+    stopTyping();
     try {
       const message = await api(`/polls/${poll.id}/messages`, { method: "POST", body: { body } });
       setDraft("");
       scrollMode.current = "bottom";
       stickToBottom.current = true;
       lastId.current = message.id;
-      setMessages((current) => [...current, message]);
-      onCountChange?.((n) => n + 1);
+      let added = false;
+      setMessages((current) => {
+        if (current.some((m) => m.id === message.id)) return current;
+        added = true;
+        return [...current, message];
+      });
+      if (added) onCountChange?.((n) => n + 1);
       inputRef.current?.focus();
     } catch (err) {
       toast.error(err.message);
@@ -130,8 +198,13 @@ export default function Discussion({ poll, user, onRequireLogin, onCountChange }
     const target = toDelete;
     try {
       await api(`/polls/${poll.id}/messages/${target.id}`, { method: "DELETE" });
-      setMessages((current) => current.filter((m) => m.id !== target.id));
-      onCountChange?.((n) => Math.max(0, n - 1));
+      let removed = false;
+      setMessages((current) => {
+        if (!current.some((m) => m.id === target.id)) return current;
+        removed = true;
+        return current.filter((m) => m.id !== target.id);
+      });
+      if (removed) onCountChange?.((n) => Math.max(0, n - 1));
       toast.info("Message deleted");
     } catch (err) {
       toast.error(err.message);
@@ -149,6 +222,15 @@ export default function Discussion({ poll, user, onRequireLogin, onCountChange }
 
   return (
     <div className="discussion">
+      <div className="discussion-status" aria-live="polite">
+        <span className={`live-dot ${live ? "is-live" : ""}`} aria-hidden="true" />
+        <span>{live ? "Live" : status === "connecting" ? "Connecting…" : "Updates every few seconds"}</span>
+        {live && user && here > 0 && (
+          <span className="muted" title={[...new Set(members.map((m) => m.name))].join(", ")}>
+            · {here} {here === 1 ? "person" : "people"} here
+          </span>
+        )}
+      </div>
       <div className="message-list" ref={listRef} onScroll={onScroll} aria-live="polite" aria-label="Discussion messages">
         {hasMore && (
           <button className="btn btn-ghost btn-sm load-older" onClick={loadOlder} disabled={loadingOlder}>
@@ -211,6 +293,23 @@ export default function Discussion({ poll, user, onRequireLogin, onCountChange }
         </button>
       )}
 
+      <div className="typing-line" aria-live="polite">
+        {typers.length > 0 && (
+          <>
+            <span className="typing-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            {typers.length === 1
+              ? `${typers[0]} is typing…`
+              : typers.length === 2
+                ? `${typers[0]} and ${typers[1]} are typing…`
+                : "Several people are typing…"}
+          </>
+        )}
+      </div>
+
       {user ? (
         <form className="composer" onSubmit={send}>
           <textarea
@@ -218,7 +317,11 @@ export default function Discussion({ poll, user, onRequireLogin, onCountChange }
             rows={1}
             value={draft}
             maxLength={MAX_LENGTH}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              noteTyping(e.target.value);
+            }}
+            onBlur={stopTyping}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
