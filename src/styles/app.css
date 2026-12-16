@@ -1043,3 +1043,83 @@
     opacity: 0;
   }
 }
+
+/* toolbar controls share one height */
+.toolbar-right {
+  --control-h: 40px;
+}
+
+.toolbar-right > .segmented-compact,
+.toolbar-right > .select-compact,
+.toolbar-right > .btn {
+  height: var(--control-h);
+  border-radius: 12px;
+}
+
+.toolbar-right > .segmented-compact {
+  padding: 3px;
+}
+
+.toolbar-right > .segmented-compact button {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.toolbar-right > .select-compact,
+.toolbar-right > .btn {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+/* below wide desktop, categories get their own row and fade at the edge to show they scroll */
+@media (max-width: 1180px) {
+  .home-toolbar .chip-row {
+    flex: 1 1 100%;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
+    padding-right: 24px;
+  }
+}
+
+@media (max-width: 420px) {
+  .footer-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .manage-row {
+    flex-wrap: wrap;
+    padding: 6px 4px 8px;
+  }
+
+  .manage-main {
+    flex: 1 1 100%;
+    padding: 6px 8px 0;
+  }
+
+  .manage-question {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  .manage-actions {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 520px) {
+  .poll-view-actions .action-group:last-child:not(:first-child) {
+    flex: 1 1 100%;
+  }
+
+  .poll-view-actions .action-group:last-child:not(:first-child) .btn {
+    flex: 1;
+  }
+}

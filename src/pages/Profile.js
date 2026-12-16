@@ -119,7 +119,9 @@ export default function Profile() {
   const remove = (poll) =>
     setConfirm({
       title: "Delete this poll?",
-      message: `"${poll.question}" and all ${poll.totalVotes} of its votes will be deleted. This can't be undone.`,
+      message: `"${poll.question}"${
+        poll.voterCount ? ` and the votes from ${poll.voterCount} ${poll.voterCount === 1 ? "person" : "people"}` : ""
+      } will be deleted. This can't be undone.`,
       confirmLabel: "Delete",
       danger: true,
       action: async () => {

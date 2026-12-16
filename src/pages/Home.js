@@ -151,7 +151,7 @@ export default function Home() {
             <input
               ref={searchRef}
               type="search"
-              placeholder="Search polls, people or #tags"
+              placeholder="Search polls or #tags"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search polls"
