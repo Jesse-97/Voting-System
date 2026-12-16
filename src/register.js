@@ -6,6 +6,7 @@ import { API_BASE_URL } from "./api.js";
 
 export default function Register() {
   const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [repassword, setRePassword] = useState("");
   const [toast, setToast] = useState(null);
@@ -14,8 +15,16 @@ export default function Register() {
 
   const handleRePasswordSubmit = async (e) => {
     if (e) e.preventDefault();
-    if (!username || !password) {
-      setToast({ msg: "Please enter username and password", type: "error" });
+    if (!username || !email || !password) {
+      setToast({ msg: "Please enter username, email and password", type: "error" });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setToast({ msg: "Enter a valid email address", type: "error" });
+      return;
+    }
+    if (password.length < 8) {
+      setToast({ msg: "Password must be at least 8 characters", type: "error" });
       return;
     }
     if (password !== repassword) {
@@ -35,28 +44,19 @@ export default function Register() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, email: email.trim(), password }),
       });
-
-      console.log("HTTP status:", res.status);
 
       const data = await res.json().catch((err) => {
         console.warn("Could not parse JSON:", err);
         return {};
       });
 
-      console.log("Response body:", data);
-
       if (res.status === 201) {
         setToast({ msg: "Registration successful", type: "success" });
         navigate("/");
-      } else if (res.status === 409) {
-        setToast({ msg: "Username already exists", type: "error" });
       } else {
-        setToast({
-          msg: "Registration failed",
-          type: "error",
-        });
+        setToast({ msg: data.message || "Registration failed", type: "error" });
       }
     } catch (err) {
       console.error("Network error:", err);
@@ -95,6 +95,26 @@ export default function Register() {
                     placeholder="Username..."
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
+                  />
+                </form>
+              </div>
+              <div className="input-row-container">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 640 640"
+                  style={{ width: "25px", height: "25px" }}
+                >
+                  <path
+                    fill="#bababa"
+                    d="M112 128C85.5 128 64 149.5 64 176C64 191.1 71.1 205.3 83.2 214.4L291.2 370.4C308.3 383.2 331.7 383.2 348.8 370.4L556.8 214.4C568.9 205.3 576 191.1 576 176C576 149.5 554.5 128 528 128L112 128zM64 260L64 448C64 483.3 92.7 512 128 512L512 512C547.3 512 576 483.3 576 448L576 260L377.6 408.8C343.5 434.4 296.5 434.4 262.4 408.8L64 260z"
+                  />
+                </svg>
+                <form onSubmit={handleRePasswordSubmit}>
+                  <input
+                    type="email"
+                    placeholder="Email..."
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
                   />
                 </form>
               </div>

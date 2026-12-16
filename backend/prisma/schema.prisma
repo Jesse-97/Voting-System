@@ -10,12 +10,14 @@ datasource db {
 model User {
   id        String   @id @default(cuid())
   username  String   @unique
+  email     String?  @unique
   password  String
   isAdmin   Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  polls     Poll[]
-  votes     Vote[]
+  polls       Poll[]
+  votes       Vote[]
+  resetTokens PasswordResetToken[]
 }
 
 model Poll {
@@ -53,4 +55,16 @@ model Vote {
   poll     Poll   @relation(fields: [pollId], references: [id])
   option   Option @relation(fields: [optionId], references: [id])
   @@unique([userId, pollId, optionId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
 }

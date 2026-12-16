@@ -1,8 +1,19 @@
 const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcrypt");
+const crypto = require("crypto");
 require("dotenv").config();
 const prisma = require('./prisma.js');
+const { sendPasswordResetEmail } = require("./mailer.js");
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MIN_PASSWORD_LENGTH = 8;
+const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
+const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
+const APP_URL = (process.env.APP_URL || "https://vision.greeman.in").replace(/\/$/, "");
+
+const normalizeEmail = (email) => (typeof email === "string" ? email.trim().toLowerCase() : "");
+const hashToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -407,20 +418,93 @@ app.post("/polls/:pollId/vote", async (req, res) => {
 app.post("/register", async (req, res) => {
   try {
     const { username, password } = req.body;
-    if (!username || !password) {
-      return res.status(400).json({ message: "Username and password are required" });
+    const email = normalizeEmail(req.body.email);
+    if (!username || !password || !email) {
+      return res.status(400).json({ message: "Username, email and password are required" });
     }
-    const existingUser = await prisma.user.findUnique({ where: { username } });
-    if (existingUser) {
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ message: "Enter a valid email address" });
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
+    }
+    if (await prisma.user.findUnique({ where: { username } })) {
       return res.status(409).json({ message: "Username already taken" });
     }
+    if (await prisma.user.findUnique({ where: { email } })) {
+      return res.status(409).json({ message: "An account with this email already exists" });
+    }
     const hashedPassword = await bcrypt.hash(password, 10);
-    const newUser = await prisma.user.create({
-      data: { username, password: hashedPassword },
+    await prisma.user.create({
+      data: { username, email, password: hashedPassword },
     });
     return res.status(201).json({ message: "User registered successfully" });
   } catch (error) {
     console.error("Registration error:", error);
+    return res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+app.post("/forgot-password", async (req, res) => {
+  const genericReply = { message: "If an account exists for that email, a reset link is on its way." };
+  try {
+    const email = normalizeEmail(req.body.email);
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ message: "Enter a valid email address" });
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) return res.status(200).json(genericReply);
+
+    const recent = await prisma.passwordResetToken.findFirst({
+      where: { userId: user.id, createdAt: { gt: new Date(Date.now() - RESET_RESEND_COOLDOWN_MS) } },
+    });
+    if (recent) return res.status(200).json(genericReply);
+
+    const token = crypto.randomBytes(32).toString("hex");
+    await prisma.passwordResetToken.create({
+      data: {
+        tokenHash: hashToken(token),
+        userId: user.id,
+        expiresAt: new Date(Date.now() + RESET_TOKEN_TTL_MS),
+      },
+    });
+
+    await sendPasswordResetEmail(email, `${APP_URL}/reset-password?token=${token}`);
+    return res.status(200).json(genericReply);
+  } catch (error) {
+    console.error("Forgot password error:", error);
+    return res.status(200).json(genericReply);
+  }
+});
+
+app.post("/reset-password", async (req, res) => {
+  try {
+    const { token, password } = req.body;
+    if (typeof token !== "string" || !token || typeof password !== "string") {
+      return res.status(400).json({ message: "Token and new password are required" });
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
+    }
+
+    const resetToken = await prisma.passwordResetToken.findUnique({
+      where: { tokenHash: hashToken(token) },
+    });
+    if (!resetToken || resetToken.usedAt || resetToken.expiresAt < new Date()) {
+      return res.status(400).json({ message: "This reset link is invalid or has expired" });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: resetToken.userId }, data: { password: hashedPassword } }),
+      prisma.passwordResetToken.update({ where: { id: resetToken.id }, data: { usedAt: new Date() } }),
+      prisma.passwordResetToken.deleteMany({ where: { userId: resetToken.userId, id: { not: resetToken.id } } }),
+    ]);
+
+    return res.status(200).json({ message: "Password updated. You can log in now." });
+  } catch (error) {
+    console.error("Reset password error:", error);
     return res.status(500).json({ message: "Internal server error" });
   }
 });

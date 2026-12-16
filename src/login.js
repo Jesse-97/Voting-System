@@ -28,14 +28,10 @@ export default function Login() {
         body: JSON.stringify({ username, password }),
       });
 
-      console.log("HTTP status:", res.status);
-
       const data = await res.json().catch((err) => {
         console.warn("Could not parse JSON:", err);
         return {};
       });
-
-      console.log("Response body:", data);
 
       if (res.status === 200) {
         const user = data.user;
@@ -115,6 +111,14 @@ export default function Login() {
                   />
                 </form>
               </div>
+
+              <button
+                type="button"
+                className="forgot-link"
+                onClick={() => navigate("/forgot-password")}
+              >
+                Forgot password?
+              </button>
 
               {toast && (
                 <Toast
