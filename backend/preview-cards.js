@@ -8,11 +8,12 @@ const { Resvg, initWasm } = require("@resvg/resvg-wasm");
 let wasmReady = null;
 const ensureWasm = () => (wasmReady ||= initWasm(fs.readFileSync(path.join(__dirname, "assets", "resvg.wasm"))));
 
-const font = (pkg, file) => fs.readFileSync(path.join(path.dirname(require.resolve(`${pkg}/package.json`)), "files", file));
+// Fonts, logo and the resvg WebAssembly binary all live in assets/ so the serverless bundle includes them.
+// Literal paths, so the bundler can see and include each file.
 const FONTS = [
-  { name: "Quantico", data: font("@fontsource/quantico", "quantico-latin-700-normal.woff"), weight: 700, style: "normal" },
-  { name: "Roboto", data: font("@fontsource/roboto", "roboto-latin-400-normal.woff"), weight: 400, style: "normal" },
-  { name: "Roboto", data: font("@fontsource/roboto", "roboto-latin-700-normal.woff"), weight: 700, style: "normal" },
+  { name: "Quantico", data: fs.readFileSync(path.join(__dirname, "assets", "quantico-700.woff")), weight: 700, style: "normal" },
+  { name: "Roboto", data: fs.readFileSync(path.join(__dirname, "assets", "roboto-400.woff")), weight: 400, style: "normal" },
+  { name: "Roboto", data: fs.readFileSync(path.join(__dirname, "assets", "roboto-700.woff")), weight: 700, style: "normal" },
 ];
 const LOGO = `data:image/png;base64,${fs.readFileSync(path.join(__dirname, "assets", "logo.png")).toString("base64")}`;
 const COLORS = ["#4fc3f7", "#81c784", "#ffb74d", "#e57373", "#ba68c8", "#4db6ac", "#f06292", "#aed581", "#ffd54f", "#90a4ae"];
