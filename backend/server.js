@@ -6,6 +6,7 @@ require("dotenv").config();
 const prisma = require("./prisma.js");
 const { sendPasswordResetEmail } = require("./mailer.js");
 const { createHttpClient } = require("@ably/pubsub-server");
+const { renderPollImage, renderSiteImage } = require("./og.js");
 
 // Realtime is optional: without ABLY_API_KEY the app falls back to polling.
 const ably = process.env.ABLY_API_KEY ? createHttpClient({ key: process.env.ABLY_API_KEY }) : null;
@@ -554,6 +555,85 @@ app.delete("/polls/:pollId/messages/:messageId", requireAuth, wrap("Delete messa
   await prisma.message.delete({ where: { id: message.id } });
   await broadcast(message.pollId, "message.deleted", { id: message.id });
   return res.status(200).json({ message: "Message deleted" });
+}));
+
+// ---------- link previews ----------
+
+const escapeHtml = (text) =>
+  String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function describePoll(poll) {
+  const ended = poll.expiresAt <= new Date();
+  const top = [...poll.options].sort((a, b) => b.voteCount - a.voteCount)[0];
+  const pct = poll.totalVotes ? Math.round((top.voteCount / poll.totalVotes) * 100) : 0;
+  const people = `${poll.voterCount} ${poll.voterCount === 1 ? "person has" : "people have"} voted`;
+  if (ended) {
+    return poll.totalVotes ? `Final result: ${top.text} won with ${pct}% of the vote. See the results and the discussion on Vision.` : "This poll has ended. See it on Vision.";
+  }
+  const lead = poll.totalVotes ? ` ${top.text} leads with ${pct}%.` : " Be the first to vote.";
+  return `${people}.${lead} Vote and join the discussion on Vision.`;
+}
+
+function previewPage({ title, description, url, image, imageAlt }) {
+  const t = escapeHtml(title);
+  const d = escapeHtml(description);
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${t}</title>
+<meta name="description" content="${d}" />
+<link rel="canonical" href="${url}" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Vision" />
+<meta property="og:title" content="${t}" />
+<meta property="og:description" content="${d}" />
+<meta property="og:url" content="${url}" />
+<meta property="og:image" content="${image}" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="${escapeHtml(imageAlt)}" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="${t}" />
+<meta name="twitter:description" content="${d}" />
+<meta name="twitter:image" content="${image}" />
+<meta name="theme-color" content="#050505" />
+</head>
+<body><h1>${t}</h1><p>${d}</p><p><a href="${url}">Open on Vision</a></p></body>
+</html>`;
+}
+
+// Link-preview bots are routed here by vercel.json (people get the normal app at the same URL).
+app.get("/poll/:pollId", wrap("Poll preview", async (req, res) => {
+  const poll = await prisma.poll.findUnique({ where: { id: req.params.pollId }, include: { options: true } });
+  res.set("Cache-Control", "public, max-age=300, s-maxage=300");
+  if (!poll) {
+    return res.status(404).type("html").send(previewPage({
+      title: "Poll not found · Vision",
+      description: "This poll doesn't exist or was deleted.",
+      url: `${APP_URL}/`,
+      image: `${APP_URL}/og-image.png`,
+      imageAlt: "Vision",
+    }));
+  }
+  const serialized = await serializePolls(poll, null);
+  const version = `${serialized.totalVotes}-${new Date(poll.expiresAt) <= new Date() ? "e" : "o"}`;
+  return res.status(200).type("html").send(previewPage({
+    title: `${poll.question} · Vision poll`,
+    description: describePoll({ ...serialized, expiresAt: poll.expiresAt }),
+    url: `${APP_URL}/poll/${poll.id}`,
+    image: `${APP_URL}/_/backend/og/poll/${poll.id}.png?v=${version}`,
+    imageAlt: `Poll: ${poll.question}`,
+  }));
+}));
+
+app.get("/og/poll/:file", wrap("Poll preview image", async (req, res) => {
+  const pollId = req.params.file.replace(/\.png$/, "");
+  const poll = await prisma.poll.findUnique({ where: { id: pollId }, include: { options: true } });
+  const png = poll ? await renderPollImage(await serializePolls(poll, null)) : await renderSiteImage();
+  res.set("Cache-Control", "public, max-age=300, s-maxage=600, stale-while-revalidate=86400");
+  return res.status(poll ? 200 : 404).type("png").send(png);
 }));
 
 app.use((req, res) => res.status(404).json({ message: "Not found" }));
