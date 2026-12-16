@@ -7,6 +7,15 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// On Vercel the backend is mounted at /_/backend and receives the full path.
+const ROUTE_PREFIX = "/_/backend";
+app.use((req, res, next) => {
+  if (req.url === ROUTE_PREFIX || req.url.startsWith(`${ROUTE_PREFIX}/`) || req.url.startsWith(`${ROUTE_PREFIX}?`)) {
+    req.url = req.url.slice(ROUTE_PREFIX.length) || "/";
+  }
+  next();
+});
+
 app.get("/health", async (req, res) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
