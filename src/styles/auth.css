@@ -1,0 +1,165 @@
+.auth-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 32px 18px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  animation: pop-in 0.3s var(--ease);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.auth-logo {
+  width: 56px;
+  height: 56px;
+  filter: drop-shadow(var(--glow));
+}
+
+.auth-brand .wordmark {
+  font-size: 1.5rem;
+}
+
+.auth-heading {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auth-heading h1 {
+  font-size: 1.35rem;
+  color: #fff;
+}
+
+.auth-heading p {
+  color: var(--text-2);
+  font-size: 0.92rem;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-field {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.auth-field-icon {
+  color: #a3a3a3;
+  flex: none;
+}
+
+.auth-field input {
+  background: rgba(0, 0, 0, 0.35);
+  border-color: rgba(255, 255, 255, 0.3);
+  letter-spacing: 0.02em;
+}
+
+.auth-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -2px;
+}
+
+.auth-row .text-link {
+  color: var(--text-2);
+}
+
+.auth-submit {
+  align-self: center;
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 26px;
+  border-radius: 999px;
+  border: 1px solid #fff;
+  background: transparent;
+  color: #fff;
+  font-family: var(--font-brand);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  filter: drop-shadow(var(--glow));
+  transition: transform 0.2s var(--ease), background 0.2s;
+}
+
+.auth-submit:hover:not(:disabled) {
+  transform: scale(1.05);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.auth-submit:disabled {
+  opacity: 0.7;
+}
+
+.auth-footer {
+  text-align: center;
+  color: var(--text-2);
+  font-size: 0.9rem;
+}
+
+.auth-footer a {
+  color: #fff;
+  font-weight: 500;
+  text-decoration: none;
+  margin-left: 2px;
+}
+
+.auth-footer a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---------- public poll ---------- */
+
+.public-poll {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 32px 16px;
+}
+
+.public-brand {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+}
+
+.public-brand img {
+  width: 40px;
+  height: 40px;
+  filter: drop-shadow(var(--glow));
+}
+
+.public-card {
+  width: 100%;
+  max-width: 600px;
+  padding: 22px;
+}
+
+.public-poll > p a {
+  color: #fff;
+}
+
+.sk-block {
+  height: 320px;
+}

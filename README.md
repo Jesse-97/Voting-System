@@ -6,10 +6,15 @@ Live Link: https://vision.greeman.in/
 
  ## Highlights
 
- - React SPA (React Router): Login, Register, Home, Create, User Menu.
- - Express + Prisma backend on PostgreSQL: users, polls, options and votes all live in the database.
- - Passwords hashed with bcrypt; single- and multi-choice polls, tags, search, per-user poll management.
- - Deployed on Vercel as two services: the frontend at `/` and the backend at `/_/backend`.
+ - Create polls with 2–10 options, tags, a category, single or multiple choice, and an end time (presets or a custom date).
+ - Public polls are listed on the home page; unlisted polls are only reachable by their link.
+ - Every poll has a shareable URL (`/poll/:id`). People who aren't logged in see the live results and are sent back to the poll after logging in.
+ - Vote, change your vote, or take it back until the poll ends. Results update every 30 seconds.
+ - Search by text, person or `#tag`, filter by category and status, sort by newest, most votes or ending soon.
+ - Profile page: add or change your email, see your stats, and edit, end early, copy the link to or delete your polls. Admins can manage every poll.
+ - Login sessions are server-side tokens; the API takes the user from the session, never from the request body.
+ - Forgot-password emails a single-use reset link that expires in 30 minutes.
+ - Works on phones: the sidebar becomes a top bar and dialogs become bottom sheets.
 
  ## Local setup
 
