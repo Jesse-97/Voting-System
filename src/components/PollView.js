@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChatIcon, CheckIcon, EditIcon, LinkIcon, LockSmallIcon } from "./Icons.js";
 import Discussion from "./Discussion.js";
+import { usePollChannel } from "../lib/realtime.js";
 import { Pie, StatusPill } from "./PollCard.js";
 import { api } from "../lib/api.js";
 import { useToast } from "../context/toast.js";
@@ -11,6 +12,22 @@ export default function PollView({ poll, user, onChange, onEdit, onRequireLogin,
   const toast = useToast();
   const [tab, setTab] = useState(initialTab);
   const [messageCount, setMessageCount] = useState(poll.messageCount || 0);
+  const pollRef = useRef(poll);
+  pollRef.current = poll;
+
+  // Live vote totals from other people; your own selection stays as it is.
+  usePollChannel(poll.id, {
+    votes: (totals) => {
+      const current = pollRef.current;
+      const counts = new Map(totals.options.map((o) => [o.id, o.voteCount]));
+      onChange({
+        ...current,
+        options: current.options.map((o) => ({ ...o, voteCount: counts.get(o.id) ?? o.voteCount })),
+        totalVotes: totals.totalVotes,
+        voterCount: totals.voterCount,
+      });
+    },
+  });
 
   useEffect(() => {
     if (messageCount !== (poll.messageCount || 0)) onChange({ ...poll, messageCount });
