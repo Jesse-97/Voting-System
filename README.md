@@ -1,6 +1,6 @@
  # Vision Voting System
 
- A lightweight React + Express voting/polling app prototype. This repo contains a React frontend (root) and a small Express + MongoDB backend (in `backend/`). It's designed for local development and quick experimentation with creating polls, voting, searching (including tags), and basic per-user poll management.
+ A full-stack polling app with a React frontend (root) and an Express + Prisma + PostgreSQL backend (in `backend/`), deployed on Vercel. Create polls, share them by link, vote, and discuss results live.
 
 Live Link: https://vision.greeman.in/
 
